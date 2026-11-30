@@ -78,7 +78,7 @@
   <p id="status">Carregando dados…</p>
 
   <div id="fluxo-wrap">
-    <button id="baixar" class="btn">Baixar lançamentos, contas e passivos (.xlsx)</button>
+    <button id="baixar" class="btn">Baixar planilha base (.xlsx)</button>
     <button id="det-btn" class="btn">Abrir detalhamento</button>
     <h2 style="font-size:1.1rem;margin:16px 0 12px">Saldo das contas</h2>
     <div class="wrap" id="contas-tab"></div>
@@ -128,7 +128,14 @@ async function load(){
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const buf = await res.arrayBuffer();
     const wb = XLSX.read(buf, {type:'array'});
-    const ws = wb.Sheets[wb.SheetNames[0]];
+    window.__buf = buf;
+    const ws = wb.Sheets['Dados'];
+    if (!ws){   // planilha base única (Orcamento, Lancamentos, Dados Contas, Passivos): sem histórico Ago–Out
+      const hist = document.querySelector('details.hist'); if (hist) hist.style.display = 'none';
+      try { renderFluxo(wb); statusEl.textContent = ''; }
+      catch (e) { document.getElementById('fluxo-wrap').style.display = 'none'; statusEl.textContent = 'Erro: ' + e.message; }
+      return;
+    }
     const rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:true});
 
     // acha a linha de cabecalho (primeira linha com "Grupo" na coluna A)
@@ -192,17 +199,37 @@ function parseData(v){
 const mesKey = d => MN[d.getMonth()] + '/' + String(d.getFullYear()).slice(2);
 
 function renderFluxo(wb){
+  const parc = [];
+  let meses, base;
+  const wsO = wb.Sheets['Orcamento'];
+  if (wsO){
+    // aba única de orçamento: Tipo | Grupo | Linha | Subgrupo | % (info) | meses...
+    const ro = XLSX.utils.sheet_to_json(wsO, {header:1, raw:true});
+    const hi = ro.findIndex(r => r && r[0] === 'Tipo');
+    if (hi < 0) throw new Error('Aba Orcamento sem cabeçalho "Tipo"');
+    meses = ro[hi].slice(5).filter(m => m && m !== 'Observação');
+    base = [];
+    ro.slice(hi+1).forEach(r => {
+      if (!r || !r[0]) return;
+      const t = String(r[0]).trim().toLowerCase();
+      const vals = meses.map((_,i) => +r[5+i]||0);
+      if (t === 'receita') base.push({tipo:'Entrada', grupo:'Receitas', linha:String(r[2]||''), cen:'', vals});
+      else if (t === 'despesa') base.push({tipo:'Saída', grupo:r[1], linha:String(r[2]||r[1]), cen:'', vals});
+      else if (/d[ií]vida/.test(t)) base.push({tipo:'Saída', grupo:'Dívidas e empréstimos', linha:String(r[2]||''), cen:'', vals});
+      else if (/parcela|previsto/.test(t)) parc.push({nome:String(r[2]||''), grupo:r[1]||'', sub:r[3]||'', vals});
+    });
+  } else {
   const wsF = wb.Sheets['Fluxo'];
-  if (!wsF) throw new Error('sem aba Fluxo');
+  if (!wsF) throw new Error('sem aba Orcamento');
   const rowsF = XLSX.utils.sheet_to_json(wsF, {header:1, raw:true});
   const hi = rowsF.findIndex(r => r && r[0] === 'Tipo');
-  const meses = rowsF[hi].slice(4).filter(m => m);
-  const base = rowsF.slice(hi+1).filter(r => r && r[0]).map(r => ({
+  meses = rowsF[hi].slice(4).filter(m => m);
+  base = rowsF.slice(hi+1).filter(r => r && r[0]).map(r => ({
     tipo:r[0], grupo:r[1], linha:r[2], cen:r[3]||'', vals: meses.map((_,i) => +r[4+i]||0)}));
+  }
 
-  // parcelamentos de cartão (itens)
-  const parc = [];
-  const wsP = wb.Sheets['Parcelamentos'];
+  // parcelamentos de cartão (formato antigo, aba separada)
+  const wsP = wsO ? null : wb.Sheets['Parcelamentos'];
   if (wsP){
     const rp = XLSX.utils.sheet_to_json(wsP, {header:1, raw:true});
     const pi = rp.findIndex(r => r && r[0] === 'Item');
@@ -392,7 +419,7 @@ function renderFluxo(wb){
   // ---------- saldo das contas ----------
   function saldoContas(){
     const el = document.getElementById('contas-tab');
-    const wsC = wb.Sheets['Contas'];
+    const wsC = wb.Sheets['Dados Contas'] || wb.Sheets['Contas'];
     if (!wsC){ el.innerHTML = ''; return; }
     const rc = XLSX.utils.sheet_to_json(wsC, {header:1, raw:true});
     const ci = rc.findIndex(r => r && r[0] === 'Conta');
@@ -435,12 +462,14 @@ function renderFluxo(wb){
       (semConta.length ? `<p class="legend over">Atenção: ${semConta.length} lançamento(s) com conta não cadastrada na aba Contas.</p>` : '');
   }
   // baixa os lançamentos já registrados (para conferir contra os extratos e evitar duplicidade)
+  // baixa a planilha base original (4 abas, com formatação e listas), exatamente como está publicada
   document.getElementById('baixar').onclick = () => {
-    const nb = XLSX.utils.book_new();
-    if (wb.Sheets['Lancamentos']) XLSX.utils.book_append_sheet(nb, wb.Sheets['Lancamentos'], 'Lancamentos');
-    if (wb.Sheets['Contas']) XLSX.utils.book_append_sheet(nb, wb.Sheets['Contas'], 'Contas');
-    if (wb.Sheets['Passivos']) XLSX.utils.book_append_sheet(nb, wb.Sheets['Passivos'], 'Passivos');
-    XLSX.writeFile(nb, 'lancamentos_registrados.xlsx');
+    if (!window.__buf){ alert('Arquivo ainda não carregado.'); return; }
+    const blob = new Blob([window.__buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'dados_orcamento.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   const refaz = () => { visaoMes(); geral(); atualizaBotao(); };
   document.addEventListener('click', e => {
