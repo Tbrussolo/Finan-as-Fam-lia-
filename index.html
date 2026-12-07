@@ -237,7 +237,7 @@ function renderFluxo(wb){
       const vals = meses.map((_,i) => +r[5+i]||0);
       if (t === 'receita') base.push({tipo:'Entrada', grupo:'Receitas', linha:String(r[2]||''), cen:'', vals});
       else if (t === 'despesa') base.push({tipo:'Saída', grupo:r[1], linha:String(r[2]||r[1]), cen:'', vals});
-      else if (/d[ií]vida/.test(t)) base.push({tipo:'Saída', grupo:'Dívidas e empréstimos', linha:String(r[2]||''), cen:'', vals});
+      else if (/d[ií]vida/.test(t)) base.push({tipo:'Saída', grupo:'Dívidas e Empréstimos', linha:String(r[2]||''), sub:String(r[3]||''), cen:'', vals});
       else if (/parcela|previsto/.test(t)) parc.push({nome:String(r[2]||''), grupo:r[1]||'', sub:r[3]||'', vals});
     });
   } else {
@@ -305,29 +305,63 @@ function renderFluxo(wb){
   // escola: valor atual (meio-período); só muda se o custo da escola mudar
   const linhasOrc = base.filter(r => r.cen === '' || r.cen === 'meio');
   const soma = a => a.reduce((s,v)=>s+v,0);
-  const IGREJA = 'Igreja';
+  const IGREJA = 'Igreja', RESERVA = 'Reserva de Emergência de Curto Prazo';
   const ORDEM = ['Moradia','Alimentação','Educação','Transporte','Contas fixas','Saúde',
-                 'Despesas pessoais','Lazer','Reserva de emergência/metas curtas'];
+                 'Despesas pessoais','Lazer e recreação','Outros Gastos','Dívidas e Empréstimos',
+                 'Profissional','Gastos Fora orçamento'];
   const presentes = [...new Set(linhasOrc.filter(r => r.tipo==='Saída').map(r => r.grupo))];
-  const resto = presentes.filter(g => g!==IGREJA && !ORDEM.includes(g)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const resto = presentes.filter(g => g!==IGREJA && g!==RESERVA && !ORDEM.includes(g)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const grupos = [...ORDEM, ...resto];
-  const conhecidos = [IGREJA, ...grupos];
+  const conhecidos = [IGREJA, RESERVA, ...grupos];
+  // taxonomia fixa de subcontas por grupo (ordem de exibição no detalhamento)
+  const TAXONOMIA = {
+    'Moradia': ['Aluguel','Condomínio','Móveis','Despesas de Casa','Impostos Residenciais'],
+    'Alimentação': ['Mercado','Restaurantes'],
+    'Educação': ['Cursos','Escola das Crianças','Material de Escritório','Livros e Revistas'],
+    'Transporte': ['Uber','Combustível','Estacionamento','Manutenção Carro'],
+    'Contas fixas': ['Água','Gás','Energia','Celular','Internet','Assinatura Tv/Streaming'],
+    'Saúde': ['Farmácia','Saúde','Seguro'],
+    'Despesas pessoais': ['Presentes','Eletrônicos','Cuidados Pessoais','Coisas Filhas','Calçados','Vestuário'],
+    'Lazer e recreação': ['Lazer','Viagens e Passeios'],
+    'Outros Gastos': ['Cidadania Italiana','Impostos Pessoais','Outros Gastos','Tarifa Bancária'],
+    'Dívidas e Empréstimos': ['Financiamento Carro','Financiamento Pessoal','Consórcio'],
+    'Profissional': ['Profissional Paula','Profissional Thiago','Assinaturas Profissionais'],
+    'Gastos Fora orçamento': ['Juros Pagos'],
+  };
   const hoje = new Date();
   const passAte = m => soma(pass.filter(p => !p.quitado && !p.lp && meses.indexOf(p.mes) >= 0 && meses.indexOf(p.mes) <= meses.indexOf(m)).map(p => p.valor));
   // passivo "vale" até o mês m: em aberto, sem mês (longo prazo) ou com mês até m
   const passValeAte = (p, m) => !p.quitado && (!p.mes || meses.indexOf(p.mes) < 0 || meses.indexOf(p.mes) <= meses.indexOf(m));
 
-  // detalhe de "Dívidas e empréstimos": cada linha e, dentro dos parcelamentos, cada item
-  const DIV = 'Dívidas e empréstimos', PARC = 'Parcelamentos de cartão';
+  // detalhamento por subconta (não por fornecedor/item): uma linha por Grupo+Subgrupo
+  const DIV = 'Dívidas e Empréstimos', PARC = 'Parcelamentos de cartão';
   const norm = s => String(s||'').trim().toLowerCase();
-  // parcelas com grupo consomem o orçamento desse grupo (não somam em Dívidas); sem grupo ficam em Dívidas
+  // parcelas sem grupo definido ficam em Dívidas (não deveria ocorrer no formato novo)
   const parcSem = parc.filter(p => !p.grupo);
-  const DET = [];
+  const DET = [], detKey = new Map();
+  function detRow(grupo, sub){
+    const key = grupo + '|' + norm(sub);
+    if (!detKey.has(key)){
+      detKey.set(key, DET.length);
+      DET.push({nome: sub, grupo, vals: meses.map(()=>0), match: l => l.grupo===grupo && norm(l.sub)===norm(sub)});
+    }
+    return DET[detKey.get(key)];
+  }
+  // 1) ordem fixa da taxonomia primeiro (aparecem mesmo zerados, se houver realizado)
+  grupos.forEach(g => (TAXONOMIA[g]||[]).forEach(s => detRow(g, s)));
+  // 2) linhas de Dívida do orçamento (cada uma tem sua Subgrupo própria)
   linhasOrc.filter(r => r.tipo==='Saída' && r.grupo===DIV && r.linha!==PARC).forEach(r => {
-    DET.push({nome:r.linha, nivel:1, grupo:DIV, orc: i => r.vals[i], match: l => norm(l.sub)===norm(r.linha)});
+    const row = detRow(DIV, r.sub || r.linha);
+    meses.forEach((_,i) => row.vals[i] += r.vals[i]);
   });
-  parc.forEach(p => DET.push({nome:p.nome + (p.sub ? ' ('+p.sub+')' : ''), nivel:1, grupo:p.grupo||DIV, orc: i => p.vals[i],
-    match: l => norm(l.sub)===norm(p.nome) || norm(l.desc).includes(norm(p.nome))}));
+  // 3) parcelas/previstos do orçamento, somados por Grupo+Subgrupo
+  parc.filter(p => p.grupo).forEach(p => {
+    const row = detRow(p.grupo, p.sub || p.nome);
+    meses.forEach((_,i) => row.vals[i] += p.vals[i]);
+  });
+  // 4) lançamentos reais cuja Subgrupo não bate com nenhuma subconta conhecida: cria a linha (nada se perde)
+  lanc.filter(l => grupos.includes(l.grupo) && l.sub).forEach(l => detRow(l.grupo, l.sub));
+  DET.forEach(d => { d.orc = i => d.vals[i]; });
 
   // agregados do orçamento de um mês (índice i)
   function aggOrc(i){
@@ -336,7 +370,7 @@ function renderFluxo(wb){
                      + (g===DIV ? soma(parcSem.map(p => p.vals[i])) : 0);
     const rec = ent(()=>true), paula = ent(r => r.linha.includes('Paula')), thiago = ent(r => r.linha.includes('Thiago'));
     const g = {}; grupos.forEach(x => g[x] = sai(x));
-    return {rec, paula, thiago, outros: rec-paula-thiago, ig: sai(IGREJA), g, fora: 0, det: DET.map(d => d.orc(i))};
+    return {rec, paula, thiago, outros: rec-paula-thiago, ig: sai(IGREJA), res: sai(RESERVA), g, fora: 0, det: DET.map(d => d.orc(i))};
   }
   // agregados de uma lista de lançamentos reais
   function aggReal(ls){
@@ -345,7 +379,8 @@ function renderFluxo(wb){
     const rec = ent(()=>true), paula = ent(sub('Paula')), thiago = ent(sub('Thiago'));
     const g = {}; grupos.forEach(x => g[x] = soma(ls.filter(l => l.grupo===x).map(l => -l.v)));
     return {rec, paula, thiago, outros: rec-paula-thiago,
-            ig: soma(ls.filter(l => l.grupo===IGREJA).map(l => -l.v)), g,
+            ig: soma(ls.filter(l => l.grupo===IGREJA).map(l => -l.v)),
+            res: soma(ls.filter(l => l.grupo===RESERVA).map(l => -l.v)), g,
             fora: soma(ls.filter(l => l.grupo!=='Receitas' && !conhecidos.includes(l.grupo)).map(l => -l.v)),
             det: DET.map(d => soma(ls.filter(l => l.grupo===d.grupo && d.match(l)).map(l => -l.v)))};
   }
@@ -359,13 +394,15 @@ function renderFluxo(wb){
       ['&nbsp;&nbsp;Outros', A.outros, 'sub', 'e', true, 'Receitas'],
       ['Dízimos e Ofertas (igreja)', A.ig, '', 's'],
       ['Resultado líquido', A.rec - A.ig, 'tot', 'e'],
+      ['Reserva de Emergência de Curto Prazo', A.res, '', 's'],
+      ['Resultado líquido disponível', A.rec - A.ig - A.res, 'tot', 'e'],
       ...grupos.flatMap(x => {
         const ds = DET.map((d,j) => d.grupo===x ? ['&nbsp;&nbsp;'+d.nome, A.det[j], 'sub', 's', true, x] : null).filter(Boolean);
         return [[x, A.g[x], '', 's', false, ds.length ? x : ''], ...ds];
       }),
       ...(comFora ? [['Outros (real, grupo fora da lista)', A.fora, '', 's']] : []),
       ['Total despesas', desp, 'tot', 's'],
-      ['Resultado do mês', A.rec - A.ig - desp, 'tot', 'e'],
+      ['Resultado do mês', A.rec - A.ig - A.res - desp, 'tot', 'e'],
     ];
   }
   // detalhes (parcelas e linhas de dívida) fechados por padrão; clique no grupo ou no botão para abrir
