@@ -283,7 +283,7 @@ function renderFluxo(wb){
     if (ai >= 0) ra.slice(ai+1).forEach(r => {
       if (!r || typeof r[2] !== 'number') return;
       const c = String(r[0]||'').toLowerCase();
-      const cat = /particip|societ/.test(c) ? 'part' : /im[oó]v/.test(c) ? 'imov' : 'inv';
+      const cat = /particip|societ/.test(c) ? 'part' : /autom[oó]v|carro|ve[ií]culo/.test(c) ? 'auto' : /im[oó]v/.test(c) ? 'imov' : 'inv';
       ativos.push({cat, desc:String(r[1]||''), valor:r[2]});
     });
   }
@@ -497,7 +497,7 @@ function renderFluxo(wb){
     if (!wsC) return out;
     const rc = XLSX.utils.sheet_to_json(wsC, {header:1, raw:true});
     const ci = rc.findIndex(r => r && r[0] === 'Conta');
-    const contas = ci < 0 ? [] : rc.slice(ci+1).filter(r => r && r[0]).map(r => ({
+    const contas = ci < 0 ? [] : rc.slice(ci+1).filter(r => r && r[0] && !/⚠|pend[eê]ncia/i.test(String(r[0]))).map(r => ({
       nome:String(r[0]), saldo: typeof r[1]==='number' ? r[1] : null, data: parseData(r[2])}));
     const nomes = contas.map(c => norm(c.nome));
     const bancos = [];
@@ -547,8 +547,8 @@ function renderFluxo(wb){
 
     // --- balanço patrimonial ---
     const A = k => soma(ativos.filter(a => a.cat === k).map(a => a.valor));
-    const ativoCC = S.pos + A('inv'), ativoPart = A('part'), ativoImov = A('imov');
-    const totalAtivo = ativoCC + ativoPart + ativoImov;
+    const ativoCC = S.pos + A('inv'), ativoPart = A('part'), ativoImov = A('imov'), ativoAuto = A('auto');
+    const totalAtivo = ativoCC + ativoPart + ativoImov + ativoAuto;
     const passDiv = -S.totalCart + S.neg + soma(S.passOutros.map(p => p.valor));
     const passLP = soma(S.passLP.map(p => p.valor));
     const totalPassivo = passDiv + passLP;
@@ -563,6 +563,7 @@ function renderFluxo(wb){
         `<tr><td>Conta Corrente e Investimentos</td><td>${v(ativoCC)}</td></tr>` +
         `<tr><td>Participações Societárias</td><td>${v(ativoPart)}</td></tr>` +
         `<tr><td>Imóveis</td><td>${v(ativoImov)}</td></tr>` +
+        `<tr><td>Automóveis</td><td>${v(ativoAuto)}</td></tr>` +
         `<tr class="tot"><td>TOTAL ATIVO</td><td>${fmt(totalAtivo)}</td></tr></tbody></table></div>` +
       '<div><h3>PASSIVO</h3><table><thead><tr><th>Descrição</th><th>Valor (R$)</th></tr></thead><tbody>' +
         `<tr><td>Contas Diversas</td><td>${v(passDiv)}</td></tr>` +
