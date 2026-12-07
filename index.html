@@ -497,7 +497,7 @@ function renderFluxo(wb){
     if (!wsC) return out;
     const rc = XLSX.utils.sheet_to_json(wsC, {header:1, raw:true});
     const ci = rc.findIndex(r => r && r[0] === 'Conta');
-    const contas = ci < 0 ? [] : rc.slice(ci+1).filter(r => r && r[0]).map(r => ({
+    const contas = ci < 0 ? [] : rc.slice(ci+1).filter(r => r && r[0] && !/⚠|pend[eê]ncia/i.test(String(r[0]))).map(r => ({
       nome:String(r[0]), saldo: typeof r[1]==='number' ? r[1] : null, data: parseData(r[2])}));
     const nomes = contas.map(c => norm(c.nome));
     const bancos = [];
