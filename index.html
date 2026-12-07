@@ -70,6 +70,22 @@
   table.orc2 tr.tot td{font-weight:bold}
   table.orc2 tr.sub td{color:var(--muted);font-size:.78rem}
   #status{color:var(--muted);font-size:.85rem}
+  .topo{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:4px 0 18px}
+  .duo{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px;align-items:start}
+  @media (max-width:1000px){ .duo{grid-template-columns:minmax(0,1fr)} }
+  .tit{font-size:1.1rem;margin:0 0 10px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;overflow-x:auto}
+  .card table{border:0;border-radius:0;font-size:.85rem}
+  .card .nota{font-size:.75rem;color:var(--muted);margin:10px 0 0;line-height:1.4}
+  .bal{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+  .bal h3{font-size:.8rem;letter-spacing:.12em;margin:0 0 8px;color:var(--accent)}
+  .bal table{border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .bal th{background:var(--accent);color:#fff}
+  .bal tr.tot td{font-weight:bold;background:var(--bg)}
+  .pl{background:var(--accent);color:#fff;border-radius:8px;padding:14px 16px;margin-top:12px}
+  .pl .l{font-size:.72rem;letter-spacing:.14em}
+  .pl .v{font-size:1.6rem;font-weight:bold;margin-top:4px}
+  .pl.neg{background:var(--warn)}
 </style>
 </head>
 <body>
@@ -78,14 +94,24 @@
   <p id="status">Carregando dados…</p>
 
   <div id="fluxo-wrap">
-    <button id="baixar" class="btn">Baixar planilha base (.xlsx)</button>
-    <button id="det-btn" class="btn">Abrir detalhamento</button>
-    <h2 style="font-size:1.1rem;margin:16px 0 12px">Saldo das contas</h2>
-    <div class="wrap" id="contas-tab"></div>
-    <p class="legend">Saldo atual = saldo inicial + lançamentos com data depois da data do saldo. Pagamentos de fatura e transferências entram aqui como "Movimento de conta".</p>
+    <div class="topo">
+      <label class="seletor" style="margin:0">Mês: <select id="mes-orc"></select></label>
+      <button id="baixar" class="btn">Baixar planilha base (.xlsx)</button>
+      <button id="det-btn" class="btn">Abrir detalhamento</button>
+    </div>
+
+    <div class="duo">
+      <section>
+        <h2 class="tit">Saldo em conta</h2>
+        <div class="card" id="contas-tab"></div>
+      </section>
+      <section>
+        <h2 class="tit">Balanço Patrimonial</h2>
+        <div class="card" id="balanco"></div>
+      </section>
+    </div>
 
     <h2 style="font-size:1.1rem;margin:24px 0 12px">Orçamento x Realizado no mês</h2>
-    <label class="seletor">Mês: <select id="mes-orc"></select></label>
     <div class="wrap"><table id="mes-tab" class="orc2"></table></div>
     <p class="legend">Orçado e Realizado ficam fixos; role para a direita para ver o dia a dia. Realizado em vermelho = passou do orçamento. O realizado vem da aba Lancamentos.</p>
 
@@ -248,7 +274,21 @@ function renderFluxo(wb){
       mes = String(mes||'').trim(); mes = mes.charAt(0).toUpperCase() + mes.slice(1).toLowerCase();
       const dt = parseData(r[4]);
       pass.push({mes, credor:r[1]||'', desc:r[2]||'', valor:r[3], data: dt ? `${String(dt.getDate()).padStart(2,'0')}/${String(dt.getMonth()+1).padStart(2,'0')}/${dt.getFullYear()}` : (r[4]||''),
-                 nota:r[5]||'', quitado: /quit/i.test(String(r[6]||''))});
+                 nota:r[5]||'', quitado: /quit/i.test(String(r[6]||'')),
+                 lp: /longo/i.test(String(r[7]||''))});
+    });
+  }
+  // ativos do balanço (investimentos, participações societárias, imóveis)
+  const ativos = [];
+  const wsA = wb.Sheets['Ativos'];
+  if (wsA){
+    const ra = XLSX.utils.sheet_to_json(wsA, {header:1, raw:true});
+    const ai = ra.findIndex(r => r && r[0] === 'Categoria');
+    if (ai >= 0) ra.slice(ai+1).forEach(r => {
+      if (!r || typeof r[2] !== 'number') return;
+      const c = String(r[0]||'').toLowerCase();
+      const cat = /particip|societ/.test(c) ? 'part' : /im[oó]v/.test(c) ? 'imov' : 'inv';
+      ativos.push({cat, desc:String(r[1]||''), valor:r[2]});
     });
   }
   // lançamentos reais
@@ -277,7 +317,9 @@ function renderFluxo(wb){
   const grupos = [...ORDEM, ...resto];
   const conhecidos = [IGREJA, ...grupos];
   const hoje = new Date();
-  const passAte = m => soma(pass.filter(p => !p.quitado && meses.indexOf(p.mes) >= 0 && meses.indexOf(p.mes) <= meses.indexOf(m)).map(p => p.valor));
+  const passAte = m => soma(pass.filter(p => !p.quitado && !p.lp && meses.indexOf(p.mes) >= 0 && meses.indexOf(p.mes) <= meses.indexOf(m)).map(p => p.valor));
+  // passivo "vale" até o mês m: em aberto, sem mês (longo prazo) ou com mês até m
+  const passValeAte = (p, m) => !p.quitado && (!p.mes || meses.indexOf(p.mes) < 0 || meses.indexOf(p.mes) <= meses.indexOf(m));
 
   // detalhe de "Dívidas e empréstimos": cada linha e, dentro dos parcelamentos, cada item
   const DIV = 'Dívidas e empréstimos', PARC = 'Parcelamentos de cartão';
@@ -412,54 +454,100 @@ function renderFluxo(wb){
     const el = document.getElementById('passivos-tab');
     if (!pass.length){ el.innerHTML = '<p class="legend">Nenhum passivo informado. Preencha a aba Passivos do dados_orcamento.xlsx quando uma fatura ficar em aberto.</p>'; return; }
     const ab = pass.filter(p => !p.quitado);
-    el.innerHTML = '<table class="orc2"><thead><tr><th class="c0">Mês</th><th class="c0">Credor</th><th class="c0">Descrição</th><th>Valor em aberto</th><th>Atualizado em</th><th class="c0">Nota (juros)</th><th>Status</th></tr></thead><tbody>' +
-      pass.map(p => `<tr><td style="text-align:left">${p.mes}</td><td style="text-align:left">${p.credor}</td><td style="text-align:left">${p.desc}</td><td>${fmt(p.valor)}</td><td>${p.data||'—'}</td><td style="text-align:left;white-space:normal;min-width:220px">${p.nota||'—'}</td><td>${p.quitado?'Quitado':'Em aberto'}</td></tr>`).join('') +
-      `<tr class="tot"><td colspan="3" style="text-align:left">Total em aberto</td><td>${fmt(soma(ab.map(p=>p.valor)))}</td><td colspan="3"></td></tr></tbody></table>`;
+    el.innerHTML = '<table class="orc2"><thead><tr><th class="c0">Mês</th><th class="c0">Credor</th><th class="c0">Descrição</th><th>Valor em aberto</th><th>Atualizado em</th><th class="c0">Nota (juros)</th><th>Status</th><th class="c0">Classe</th></tr></thead><tbody>' +
+      pass.map(p => `<tr><td style="text-align:left">${p.mes||'—'}</td><td style="text-align:left">${p.credor}</td><td style="text-align:left">${p.desc}</td><td>${fmt(p.valor)}</td><td>${p.data||'—'}</td><td style="text-align:left;white-space:normal;min-width:220px">${p.nota||'—'}</td><td>${p.quitado?'Quitado':'Em aberto'}</td><td style="text-align:left">${p.lp?'Longo Prazo':'Diversas'}</td></tr>`).join('') +
+      `<tr class="tot"><td colspan="3" style="text-align:left">Total em aberto</td><td>${fmt(soma(ab.map(p=>p.valor)))}</td><td colspan="4"></td></tr></tbody></table>`;
   }
-  // ---------- saldo das contas ----------
-  function saldoContas(){
-    const el = document.getElementById('contas-tab');
+  // ---------- saldo das contas + balanço (posição no fim do mês escolhido; se o mês não acabou, hoje) ----------
+  const dd = d => d ? `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}` : '—';
+  function corteMes(){
+    const m = selOrc.value, ano = 2000 + (+m.slice(4)), mi = MN.indexOf(m.slice(0,3));
+    const fim = new Date(ano, mi+1, 0, 23, 59, 59);
+    return fim < hoje ? fim : hoje;
+  }
+  function calcContas(){
+    const m = selOrc.value, corte = corteMes();
+    const out = {corte, m, linhas:[], pos:0, neg:0, pend:[], cartoes:[], totalCart:0, semConta:0, passOutros:[], passLP:[]};
     const wsC = wb.Sheets['Dados Contas'] || wb.Sheets['Contas'];
-    if (!wsC){ el.innerHTML = ''; return; }
+    if (!wsC) return out;
     const rc = XLSX.utils.sheet_to_json(wsC, {header:1, raw:true});
     const ci = rc.findIndex(r => r && r[0] === 'Conta');
     const contas = ci < 0 ? [] : rc.slice(ci+1).filter(r => r && r[0]).map(r => ({
-      nome:String(r[0]), saldo: typeof r[1]==='number' ? r[1] : null, data: parseData(r[2]),
-      obs:r[3]||'', extrato: typeof r[4]==='number' ? r[4] : null}));
-    const dd = d => d ? `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}` : '—';
+      nome:String(r[0]), saldo: typeof r[1]==='number' ? r[1] : null, data: parseData(r[2])}));
     const nomes = contas.map(c => norm(c.nome));
-    let total = 0, pendente = false, totalCart = 0, temCart = false;
-    const linhasC = contas.map(c => {
-      // cartão: saldo = fatura em aberto = compras já feitas cuja fatura ainda não foi paga (data de pagamento futura) + passivo do mesmo banco
+    const bancos = [];
+    contas.forEach(c => {
       if (/^cart[aã]o/i.test(c.nome)){
-        temCart = true;
-        const banco = norm(c.nome).replace(/^cart[aã]o\s*/, '');
-        const fut = lanc.filter(l => norm(l.conta)===norm(c.nome) && !/movimento/i.test(l.tipo) && l.d > hoje && (!l.dc || l.dc <= hoje));
+        // cartão: fatura em aberto = compras já feitas cuja fatura ainda não foi paga + passivo em aberto do mesmo banco
+        const banco = norm(c.nome).replace(/^cart[aã]o\s*/, ''); bancos.push(banco);
+        const fut = lanc.filter(l => norm(l.conta)===norm(c.nome) && !/movimento/i.test(l.tipo) && l.d > corte && (!l.dc || l.dc <= corte));
         const fa = soma(fut.map(l => l.v));
-        const pa = soma(pass.filter(p => !p.quitado && banco && norm(p.credor).includes(banco)).map(p => p.valor));
-        const atualC = fa - pa; totalCart += atualC;
-        const dm = fut.length ? new Date(Math.min(...fut.map(l => l.d.getTime()))) : null;
-        return `<tr><td style="text-align:left">${c.nome}</td><td>—</td><td>—</td><td>${fa===0?'—':fmt(fa)}</td>` +
-          `<td class="${atualC<0?'over':''}"><b>${fmt(atualC)}</b></td><td>${dm?'vence '+dd(dm):'—'}</td>` +
-          `<td style="text-align:left;white-space:normal;min-width:240px">Fatura em aberto: compras ainda não pagas${pa?` + passivo em aberto ${fmt(pa)} (aba Passivos)`:''}. Zera quando a data de pagamento chega.</td></tr>`;
+        const pa = soma(pass.filter(p => passValeAte(p, m) && !p.lp && banco && norm(p.credor).includes(banco)).map(p => p.valor));
+        const venc = fut.length ? new Date(Math.min(...fut.map(l => l.d.getTime()))) : null;
+        out.cartoes.push({nome:c.nome, atual: fa - pa, venc});
+        out.totalCart += fa - pa;
+        return;
       }
-      const mov = lanc.filter(l => norm(l.conta)===norm(c.nome) && c.data && l.d > c.data && l.d <= hoje);
-      const m = soma(mov.map(l => l.v));
+      const mov = lanc.filter(l => norm(l.conta)===norm(c.nome) && c.data && l.d > c.data && l.d <= corte);
       const ult = mov.length ? new Date(Math.max(...mov.map(l => l.d.getTime()))) : null;
-      if (c.saldo === null || !c.data){ pendente = true;
-        return `<tr><td style="text-align:left">${c.nome}</td><td>—</td><td>—</td><td>—</td><td class="over">informar saldo</td><td>—</td><td style="text-align:left;white-space:normal;min-width:240px">${c.obs}</td></tr>`; }
-      const atual = c.saldo + m; total += atual;
-      const dif = c.extrato !== null ? atual - c.extrato : null;
-      return `<tr><td style="text-align:left">${c.nome}</td><td>${fmt(c.saldo)}</td><td>${dd(c.data)}</td><td>${m===0?'—':fmt(m)}</td>` +
-        `<td class="${atual<0?'over':''}"><b>${fmt(atual)}</b></td><td>${ult?dd(ult):'—'}</td><td style="text-align:left;white-space:normal;min-width:240px">${c.obs}${dif!==null?` | conferência: diferença ${fmt(dif)}`:''}</td></tr>`;
-    }).join('');
-    const semConta = lanc.filter(l => l.conta && !nomes.includes(norm(l.conta)));
-    el.innerHTML = '<table class="orc2"><thead><tr><th class="c0">Conta</th><th>Saldo inicial</th><th>Data do saldo</th><th>Movimentos depois</th><th>Saldo atual</th><th>Último lançamento</th><th class="c0">Observação</th></tr></thead><tbody>' +
-      linhasC + `<tr class="tot"><td style="text-align:left">Total${pendente?' (sem contas pendentes)':''}</td><td></td><td></td><td></td><td class="${total<0?'over':''}">${fmt(total)}</td><td></td><td></td></tr>` +
-      (temCart ? `<tr class="tot"><td style="text-align:left">Total cartões (a pagar)</td><td></td><td></td><td></td><td class="${totalCart<0?'over':''}">${fmt(totalCart)}</td><td></td><td></td></tr>` +
-                 `<tr class="tot"><td style="text-align:left">Saldo líquido (contas + cartões)</td><td></td><td></td><td></td><td class="${(total+totalCart)<0?'over':''}">${fmt(total+totalCart)}</td><td></td><td></td></tr>` : '') +
-      `</tbody></table>` +
-      (semConta.length ? `<p class="legend over">Atenção: ${semConta.length} lançamento(s) com conta não cadastrada na aba Contas.</p>` : '');
+      if (c.saldo === null || !c.data){ out.pend.push(c.nome); out.linhas.push({nome:c.nome, atual:null, ult:null}); return; }
+      const atual = c.saldo + soma(mov.map(l => l.v));
+      if (atual >= 0) out.pos += atual; else out.neg += -atual;
+      out.linhas.push({nome:c.nome, atual, ult});
+    });
+    out.semConta = lanc.filter(l => l.conta && !nomes.includes(norm(l.conta))).length;
+    out.passOutros = pass.filter(p => passValeAte(p, m) && !p.lp && !bancos.some(b => norm(p.credor).includes(b)));
+    out.passLP = pass.filter(p => passValeAte(p, m) && p.lp);
+    return out;
+  }
+  function renderSaldoBalanco(){
+    const S = calcContas();
+    const cls = v => v < 0 ? ' class="over"' : '';
+    const totalContas = S.pos - S.neg;
+    // --- saldo em conta ---
+    const linhasC = S.linhas.map(l => l.atual === null
+      ? `<tr><td>${l.nome}</td><td class="over">informar saldo</td><td>—</td></tr>`
+      : `<tr><td>${l.nome}</td><td${cls(l.atual)}><b>${fmt(l.atual)}</b></td><td>${l.ult ? dd(l.ult) : '—'}</td></tr>`).join('');
+    const linhasK = S.cartoes.map(c =>
+      `<tr><td>${c.nome} <span class="legend">(fatura em aberto)</span></td><td${cls(c.atual)}><b>${fmt(c.atual)}</b></td><td>${c.venc ? 'vence '+dd(c.venc) : '—'}</td></tr>`).join('');
+    document.getElementById('contas-tab').innerHTML =
+      '<table><thead><tr><th>Conta</th><th>Saldo</th><th>Último lançamento</th></tr></thead><tbody>' + linhasC + linhasK +
+      `<tr class="tot"><td>Total das contas${S.pend.length ? ' (sem pendentes)' : ''}</td><td${cls(totalContas)}>${fmt(totalContas)}</td><td></td></tr>` +
+      (S.cartoes.length ? `<tr class="tot"><td>Total cartões (a pagar)</td><td${cls(S.totalCart)}>${fmt(S.totalCart)}</td><td></td></tr>` +
+        `<tr class="tot"><td>Saldo líquido</td><td${cls(totalContas + S.totalCart)}>${fmt(totalContas + S.totalCart)}</td><td></td></tr>` : '') +
+      '</tbody></table>' +
+      `<p class="nota">Posição em ${dd(S.corte)} (fim do mês escolhido; se o mês não acabou, hoje). Saldo = saldo inicial + lançamentos com data depois da data do saldo (aba Dados Contas). Cartão = compras já feitas ainda não pagas + passivo em aberto do banco.</p>` +
+      (S.pend.length ? `<p class="nota over">Informar saldo inicial em Dados Contas: ${S.pend.join(', ')}.</p>` : '') +
+      (S.semConta ? `<p class="nota over">Atenção: ${S.semConta} lançamento(s) com conta não cadastrada em Dados Contas.</p>` : '');
+
+    // --- balanço patrimonial ---
+    const A = k => soma(ativos.filter(a => a.cat === k).map(a => a.valor));
+    const ativoCC = S.pos + A('inv'), ativoPart = A('part'), ativoImov = A('imov');
+    const totalAtivo = ativoCC + ativoPart + ativoImov;
+    const passDiv = -S.totalCart + S.neg + soma(S.passOutros.map(p => p.valor));
+    const passLP = soma(S.passLP.map(p => p.valor));
+    const totalPassivo = passDiv + passLP;
+    const pl = totalAtivo - totalPassivo;
+    const v = x => x === 0 ? '—' : fmt(x);
+    const detDiv = [...S.cartoes.filter(c => c.atual < 0).map(c => `${c.nome} ${fmt(-c.atual)}`),
+                    ...(S.neg > 0 ? [`contas correntes negativas ${fmt(S.neg)}`] : []),
+                    ...S.passOutros.map(p => `${p.credor || p.desc} ${fmt(p.valor)}`)];
+    const detLP = S.passLP.map(p => `${p.credor || p.desc} ${fmt(p.valor)}`);
+    document.getElementById('balanco').innerHTML =
+      '<div class="bal"><div><h3>ATIVO</h3><table><thead><tr><th>Descrição</th><th>Valor (R$)</th></tr></thead><tbody>' +
+        `<tr><td>Conta Corrente e Investimentos</td><td>${v(ativoCC)}</td></tr>` +
+        `<tr><td>Participações Societárias</td><td>${v(ativoPart)}</td></tr>` +
+        `<tr><td>Imóveis</td><td>${v(ativoImov)}</td></tr>` +
+        `<tr class="tot"><td>TOTAL ATIVO</td><td>${fmt(totalAtivo)}</td></tr></tbody></table></div>` +
+      '<div><h3>PASSIVO</h3><table><thead><tr><th>Descrição</th><th>Valor (R$)</th></tr></thead><tbody>' +
+        `<tr><td>Contas Diversas</td><td>${v(passDiv)}</td></tr>` +
+        `<tr><td>Contas Longo Prazo</td><td>${v(passLP)}</td></tr>` +
+        `<tr class="tot"><td>TOTAL PASSIVO</td><td>${fmt(totalPassivo)}</td></tr></tbody></table>` +
+        `<div class="pl${pl < 0 ? ' neg' : ''}"><div class="l">PATRIMÔNIO LÍQUIDO</div><div class="v">R$ ${fmt(pl)}</div></div></div></div>` +
+      `<p class="nota">Posição: ${dd(S.corte)}. Conta Corrente e Investimentos = contas com saldo positivo + investimentos da aba Ativos. ` +
+        `Contas Diversas = saldo dos cartões que ficou em aberto, contas negativas e outros passivos de curto prazo` + (detDiv.length ? ` (${detDiv.join('; ')})` : '') + `. ` +
+        `Contas Longo Prazo = financiamentos da aba Passivos` + (detLP.length ? ` (${detLP.join('; ')})` : ' (nenhum informado)') + `. ` +
+        `Participações Societárias e Imóveis vêm da aba Ativos.</p>`;
   }
   // baixa os lançamentos já registrados (para conferir contra os extratos e evitar duplicidade)
   // baixa a planilha base original (4 abas, com formatação e listas), exatamente como está publicada
@@ -479,8 +567,8 @@ function renderFluxo(wb){
   });
   const dbtn = document.getElementById('det-btn');
   if (dbtn) dbtn.onclick = () => { if (gruposComDet.every(g => abertos.has(g))) abertos.clear(); else gruposComDet.forEach(g => abertos.add(g)); refaz(); };
-  selOrc.onchange = visaoMes;
-  visaoMes(); geral(); blocoPassivos(); saldoContas();
+  selOrc.onchange = () => { visaoMes(); renderSaldoBalanco(); };
+  visaoMes(); geral(); blocoPassivos(); renderSaldoBalanco();
 }
 
 function renderProjecao(wb){
