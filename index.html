@@ -118,10 +118,6 @@
     <h2 style="font-size:1.1rem;margin:24px 0 12px">Relatório geral — todos os meses</h2>
     <div class="wrap"><table id="geral-tab" class="orc2"></table></div>
     <p class="legend">Meses sem realizado mostram só o orçado. Saldo acumulado parte de zero em Nov/26.</p>
-
-    <h2 style="font-size:1.1rem;margin:24px 0 12px">Passivos em aberto (fora do fluxo de caixa)</h2>
-    <div class="wrap" id="passivos-tab"></div>
-    <p class="legend">Só o valor da fatura. Juros e data de atualização são notas informativas e não alteram o saldo.</p>
   </div>
 
   <details class="hist">
@@ -450,14 +446,6 @@ function renderFluxo(wb){
           `<td colspan="${c.tem?2:1}" style="text-align:center">${cel(passAte(c.m))}</td>`).join('') + '</tr>' : '';
     document.getElementById('geral-tab').innerHTML = '<thead>' + head1 + head2 + '</thead><tbody>' + linhasHtml.join('') + saldo + rowPassG + '</tbody>';
   }
-  function blocoPassivos(){
-    const el = document.getElementById('passivos-tab');
-    if (!pass.length){ el.innerHTML = '<p class="legend">Nenhum passivo informado. Preencha a aba Passivos do dados_orcamento.xlsx quando uma fatura ficar em aberto.</p>'; return; }
-    const ab = pass.filter(p => !p.quitado);
-    el.innerHTML = '<table class="orc2"><thead><tr><th class="c0">Mês</th><th class="c0">Credor</th><th class="c0">Descrição</th><th>Valor em aberto</th><th>Atualizado em</th><th class="c0">Nota (juros)</th><th>Status</th><th class="c0">Classe</th></tr></thead><tbody>' +
-      pass.map(p => `<tr><td style="text-align:left">${p.mes||'—'}</td><td style="text-align:left">${p.credor}</td><td style="text-align:left">${p.desc}</td><td>${fmt(p.valor)}</td><td>${p.data||'—'}</td><td style="text-align:left;white-space:normal;min-width:220px">${p.nota||'—'}</td><td>${p.quitado?'Quitado':'Em aberto'}</td><td style="text-align:left">${p.lp?'Longo Prazo':'Diversas'}</td></tr>`).join('') +
-      `<tr class="tot"><td colspan="3" style="text-align:left">Total em aberto</td><td>${fmt(soma(ab.map(p=>p.valor)))}</td><td colspan="4"></td></tr></tbody></table>`;
-  }
   // ---------- saldo das contas + balanço (posição no fim do mês escolhido; se o mês não acabou, hoje) ----------
   const dd = d => d ? `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}` : '—';
   function corteMes(){
@@ -568,7 +556,7 @@ function renderFluxo(wb){
   const dbtn = document.getElementById('det-btn');
   if (dbtn) dbtn.onclick = () => { if (gruposComDet.every(g => abertos.has(g))) abertos.clear(); else gruposComDet.forEach(g => abertos.add(g)); refaz(); };
   selOrc.onchange = () => { visaoMes(); renderSaldoBalanco(); };
-  visaoMes(); geral(); blocoPassivos(); renderSaldoBalanco();
+  visaoMes(); geral(); renderSaldoBalanco();
 }
 
 function renderProjecao(wb){
