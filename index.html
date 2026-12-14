@@ -112,6 +112,7 @@
     </div>
 
     <h2 style="font-size:1.1rem;margin:24px 0 12px">Orçamento x Realizado no mês</h2>
+    <p class="legend" id="mes-aviso"></p>
     <div class="wrap"><table id="mes-tab" class="orc2"></table></div>
     <p class="legend">Orçado e Realizado ficam fixos; role para a direita para ver o dia a dia. Realizado em vermelho = passou do orçamento. O realizado vem da aba Lancamentos.</p>
 
@@ -293,6 +294,7 @@ function renderFluxo(wb){
   if (wsL){
     const rl = XLSX.utils.sheet_to_json(wsL, {header:1, raw:true});
     const li = rl.findIndex(r => r && r[0] === 'Data');
+    window.__mesFechadoAte = parseData(rl[1] && rl[1][2]);
     if (li >= 0) rl.slice(li+1).forEach(r => {
       const d = parseData(r[0]); const v = typeof r[4] === 'number' ? r[4] : null;
       if (d && v !== null) lanc.push({d, desc:r[1]||'', grupo:r[2]||'Sem grupo', sub:r[3]||'', v, conta:r[5]||'', tipo:r[6]||'', dc: parseData(r[7])});
@@ -420,7 +422,11 @@ function renderFluxo(wb){
   // ---------- visão do mês: Orçado | Realizado | dia 1..N ----------
   const selOrc = document.getElementById('mes-orc');
   const primeiroReal = meses.find(m => realPorMes[m]);
-  selOrc.innerHTML = meses.map(m => `<option value="${m}">${m}${realPorMes[m]?' (com realizado)':''}</option>`).join('');
+  const mesFechadoAte = window.__mesFechadoAte || null;
+  const mesEhFechado = m => { if (!mesFechadoAte) return false;
+    const ano = 2000 + (+m.slice(4)), mi = MN.indexOf(m.slice(0,3));
+    return new Date(ano, mi+1, 0) <= mesFechadoAte; };
+  selOrc.innerHTML = meses.map(m => `<option value="${m}">${mesEhFechado(m)?'🔒 ':''}${m}${realPorMes[m]?' (com realizado)':''}</option>`).join('');
   selOrc.value = meses.includes(mesKey(hoje)) ? mesKey(hoje) : (primeiroReal || meses[0]);
 
   function visaoMes(){
@@ -447,6 +453,9 @@ function renderFluxo(wb){
     const rowPass = pass.length
       ? `<tr class="tot passivo"><td class="c1">Passivo em aberto (fora do fluxo)</td><td class="c2">—</td><td class="c3">${cel(passAte(m))}</td>${D.map(() => '<td class="dia"></td>').join('')}</tr>` : '';
     document.getElementById('mes-tab').innerHTML = head + '<tbody>' + body + rowPass + '</tbody>';
+    document.getElementById('mes-aviso').innerHTML = mesEhFechado(m)
+      ? `🔒 Mês fechado — valores finais. Fechado até ${mesFechadoAte.toLocaleDateString('pt-BR')} (aba Lancamentos, célula C2). Para corrigir algo, mova a data de volta, edite e retorne.`
+      : '';
   }
 
   // ---------- relatório geral: todos os meses, só orçado x realizado ----------
@@ -506,9 +515,11 @@ function renderFluxo(wb){
         // cartão: fatura em aberto = compras já feitas cuja fatura ainda não foi paga + passivo em aberto do mesmo banco
         const banco = norm(c.nome).replace(/^cart[aã]o\s*/, ''); bancos.push(banco);
         const fut = lanc.filter(l => norm(l.conta)===norm(c.nome) && !/movimento/i.test(l.tipo) && l.d > corte && (!l.dc || l.dc <= corte));
-        const fa = soma(fut.map(l => l.v));
-        const pa = soma(pass.filter(p => passValeAte(p, m) && !p.lp && banco && norm(p.credor).includes(banco)).map(p => p.valor));
+        // só a próxima fatura a vencer entra como "em aberto"; faturas mais à frente (parcelas futuras) ainda não fecharam
         const venc = fut.length ? new Date(Math.min(...fut.map(l => l.d.getTime()))) : null;
+        const proxima = venc ? fut.filter(l => l.d.getTime() === venc.getTime()) : [];
+        const fa = soma(proxima.map(l => l.v));
+        const pa = soma(pass.filter(p => passValeAte(p, m) && !p.lp && banco && norm(p.credor).includes(banco)).map(p => p.valor));
         out.cartoes.push({nome:c.nome, atual: fa - pa, venc});
         out.totalCart += fa - pa;
         return;
