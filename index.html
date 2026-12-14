@@ -376,7 +376,7 @@ function renderFluxo(wb){
   }
   // agregados de uma lista de lançamentos reais
   function aggReal(ls){
-    const ent = f => soma(ls.filter(l => l.v>0 && l.grupo==='Receitas' && f(l)).map(l => l.v));
+    const ent = f => soma(ls.filter(l => l.grupo==='Receitas' && f(l)).map(l => l.v));
     const sub = n => l => (l.sub||'').toLowerCase()===n.toLowerCase();
     const rec = ent(()=>true), paula = ent(sub('Paula')), thiago = ent(sub('Thiago'));
     const g = {}; grupos.forEach(x => g[x] = soma(ls.filter(l => l.grupo===x).map(l => -l.v)));
